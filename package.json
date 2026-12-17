@@ -1,0 +1,17 @@
+{
+  "name": "sharesphere",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ShareSphere - Community resource-sharing web app for college students and residents",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "setup": "npm run install:all && npm run seed",
+    "dev": "concurrently -n SERVER,CLIENT -c emerald,amber \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "seed": "npm --prefix server run seed",
+    "test": "npm --prefix server test",
+    "build": "npm --prefix client run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
