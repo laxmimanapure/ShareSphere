@@ -401,4 +401,133 @@ describe('ShareSphere API (sharesphere_test)', () => {
     assert.equal(aiAssist.status, 200);
     assert.ok(aiAssist.data.suggestion.category);
   });
+
+  it('isolates borrower vs owner dashboard, enforces 401/403/409, and blocks duplicates', async () => {
+    // Owner lists a new item
+    const itemRes = await api('/resources', {
+      method: 'POST',
+      token: ownerToken,
+      body: {
+        title: 'TI-84 Graphing Calculator',
+        description: 'Scientific & graphing calculator for engineering exams.',
+        category: 'Books & Study',
+        condition: 'Good',
+        estimatedValue: 8000,
+        maxDays: 7,
+        pickupLocation: 'Library Porch',
+      },
+    });
+    assert.equal(itemRes.status, 201);
+    const calcId = itemRes.data.resource._id;
+
+    // Borrower sends a borrow request
+    const reqRes = await api('/requests', {
+      method: 'POST',
+      token: borrowerToken,
+      body: {
+        resourceId: calcId,
+        startDate: tomorrow,
+        dueDate: in3Days,
+        message: 'Need for midterms',
+      },
+    });
+    assert.equal(reqRes.status, 201);
+    assert.equal(String(reqRes.data.request.ownerId), String(ownerId));
+    assert.equal(String(reqRes.data.request.borrowerId), String(borrowerId));
+    const calcReqId = reqRes.data.request._id;
+
+    // Duplicate pending request from same borrower for overlapping dates is blocked (409)
+    const dupReq = await api('/requests', {
+      method: 'POST',
+      token: borrowerToken,
+      body: { resourceId: calcId, startDate: tomorrow, dueDate: in3Days },
+    });
+    assert.equal(dupReq.status, 409);
+
+    // Borrower dashboard: sees request ONLY in borrowing (My Requests), NOT in lending or needsAction
+    const borrowerDash = await api('/dashboard', { token: borrowerToken });
+    assert.equal(borrowerDash.status, 200);
+    assert.ok(borrowerDash.data.borrowing.some((r) => r._id === calcReqId && r.status === 'PENDING'));
+    assert.ok(!borrowerDash.data.lending.some((r) => r._id === calcReqId));
+    assert.ok(
+      !borrowerDash.data.needsAction.some(
+        (n) => n.request._id === calcReqId && n.type === 'APPROVE_REQUEST'
+      )
+    );
+
+    // Owner dashboard: sees request in lending and needsAction (APPROVE_REQUEST)
+    const ownerDash = await api('/dashboard', { token: ownerToken });
+    assert.equal(ownerDash.status, 200);
+    assert.ok(ownerDash.data.lending.some((r) => r._id === calcReqId && r.status === 'PENDING'));
+    assert.ok(!ownerDash.data.borrowing.some((r) => r._id === calcReqId));
+    assert.ok(
+      ownerDash.data.needsAction.some(
+        (n) => n.request._id === calcReqId && n.type === 'APPROVE_REQUEST'
+      )
+    );
+
+    // Unauthenticated approve/reject -> 401
+    const unauthApprove = await api(`/requests/${calcReqId}/approve`, { method: 'PATCH' });
+    assert.equal(unauthApprove.status, 401);
+
+    // Borrower & third user get 403 on approve/reject
+    const borrowerApprove = await api(`/requests/${calcReqId}/approve`, {
+      method: 'PATCH',
+      token: borrowerToken,
+    });
+    assert.equal(borrowerApprove.status, 403);
+
+    const borrowerReject = await api(`/requests/${calcReqId}/reject`, {
+      method: 'PATCH',
+      token: borrowerToken,
+    });
+    assert.equal(borrowerReject.status, 403);
+
+    const thirdApprove = await api(`/requests/${calcReqId}/approve`, {
+      method: 'PATCH',
+      token: borrower2Token,
+    });
+    assert.equal(thirdApprove.status, 403);
+
+    const thirdReject = await api(`/requests/${calcReqId}/reject`, {
+      method: 'PATCH',
+      token: borrower2Token,
+    });
+    assert.equal(thirdReject.status, 403);
+
+    // Third user cannot read request detail -> 403
+    const thirdDetail = await api(`/requests/${calcReqId}`, { token: borrower2Token });
+    assert.equal(thirdDetail.status, 403);
+
+    // Owner approves once -> 200; second approve or reject -> 409
+    const approve1 = await api(`/requests/${calcReqId}/approve`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { note: 'Approved!' },
+    });
+    assert.equal(approve1.status, 200);
+    assert.equal(approve1.data.request.status, 'APPROVED');
+
+    const approve2 = await api(`/requests/${calcReqId}/approve`, {
+      method: 'PATCH',
+      token: ownerToken,
+    });
+    assert.equal(approve2.status, 409);
+
+    const rejectAfterApprove = await api(`/requests/${calcReqId}/reject`, {
+      method: 'PATCH',
+      token: ownerToken,
+    });
+    assert.equal(rejectAfterApprove.status, 409);
+
+    // Status matches for both users on dashboard
+    const [bDashAfter, oDashAfter] = await Promise.all([
+      api('/dashboard', { token: borrowerToken }),
+      api('/dashboard', { token: ownerToken }),
+    ]);
+    const bReq = bDashAfter.data.borrowing.find((r) => r._id === calcReqId);
+    const oReq = oDashAfter.data.lending.find((r) => r._id === calcReqId);
+    assert.equal(bReq.status, 'APPROVED');
+    assert.equal(oReq.status, 'APPROVED');
+  });
 });

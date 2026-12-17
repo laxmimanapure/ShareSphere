@@ -49,10 +49,6 @@ router.get(
       .select('_id')
       .lean();
 
-    const allOwnedIds = (
-      await Resource.find({ ownerId: req.user._id }).select('_id').lean()
-    ).map((r) => r._id);
-
     const [borrowingRaw, lendingRaw] = await Promise.all([
       BorrowRequest.find({ borrowerId: req.user._id })
         .sort({ updatedAt: -1 })
@@ -61,17 +57,18 @@ router.get(
           select: 'title category pickupLocation maxDays ownerId state estimatedValue imageUrl',
           populate: { path: 'ownerId', select: 'name community location email' },
         })
+        .populate('ownerId', 'name community location email')
         .lean(),
-      allOwnedIds.length
-        ? BorrowRequest.find({ resourceId: { $in: allOwnedIds } })
-            .sort({ updatedAt: -1 })
-            .populate({
-              path: 'resourceId',
-              select: 'title category pickupLocation maxDays ownerId state estimatedValue imageUrl',
-            })
-            .populate('borrowerId', 'name community location email')
-            .lean()
-        : [],
+      BorrowRequest.find({ ownerId: req.user._id })
+        .sort({ updatedAt: -1 })
+        .populate({
+          path: 'resourceId',
+          select: 'title category pickupLocation maxDays ownerId state estimatedValue imageUrl',
+          populate: { path: 'ownerId', select: 'name community location email' },
+        })
+        .populate('ownerId', 'name community location email')
+        .populate('borrowerId', 'name community location email')
+        .lean(),
     ]);
 
     const allRequestIds = [
@@ -116,7 +113,7 @@ router.get(
       const isOverdue =
         ['APPROVED', 'RETURN_PENDING'].includes(r.status) && r.dueDate < today;
 
-      const ownerObj = r.resourceId?.ownerId;
+      const ownerObj = r.ownerId && typeof r.ownerId === 'object' ? r.ownerId : r.resourceId?.ownerId;
       const borrowerObj = r.borrowerId;
 
       return {
@@ -152,6 +149,7 @@ router.get(
 
     const needsAction = [];
     for (const reqItem of lending) {
+      if (String(reqItem.owner?._id) !== userIdStr) continue;
       if (reqItem.status === 'PENDING') {
         needsAction.push({
           type: 'APPROVE_REQUEST',
@@ -174,6 +172,7 @@ router.get(
     }
 
     for (const reqItem of borrowing) {
+      if (String(reqItem.borrower?._id) !== userIdStr) continue;
       if (reqItem.isOverdue && reqItem.status === 'APPROVED') {
         needsAction.push({
           type: 'OVERDUE_RETURN',

@@ -377,6 +377,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
 
     const req = await BorrowRequest.create({
       resourceId: resource._id,
+      ownerId: owner._id,
       borrowerId: borrower._id,
       startDate,
       dueDate,
@@ -540,6 +541,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 1. PENDING request from Aisha for Rahul's DSLR (spec requirement)
   const pendingDslr = await BorrowRequest.create({
     resourceId: dslr._id,
+    ownerId: dslr.ownerId,
     borrowerId: aisha._id,
     startDate: addDaysLocal(today, 2),
     dueDate: addDaysLocal(today, 4),
@@ -556,6 +558,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 2. RETURN_PENDING awaiting Rahul's confirmation (spec requirement)
   const returnPendingProj = await BorrowRequest.create({
     resourceId: projector._id,
+    ownerId: projector.ownerId,
     borrowerId: meera._id,
     startDate: addDaysLocal(today, -3),
     dueDate: today,
@@ -574,6 +577,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 3. OVERDUE loan (spec requirement)
   const overdueDrill = await BorrowRequest.create({
     resourceId: drill._id,
+    ownerId: drill.ownerId,
     borrowerId: kabir._id,
     startDate: addDaysLocal(today, -6),
     dueDate: addDaysLocal(today, -2),
@@ -590,6 +594,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 4. Active APPROVED loan for Aisha (on time, currently borrowed)
   const activeLamp = await BorrowRequest.create({
     resourceId: fairyLights._id,
+    ownerId: fairyLights.ownerId,
     borrowerId: aisha._id,
     startDate: addDaysLocal(today, -1),
     dueDate: addDaysLocal(today, 2),
@@ -606,6 +611,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 5. Future APPROVED booking (BOOKED availability)
   const futureTent = await BorrowRequest.create({
     resourceId: tent._id,
+    ownerId: tent.ownerId,
     borrowerId: rahul._id,
     startDate: addDaysLocal(today, 4),
     dueDate: addDaysLocal(today, 6),
@@ -622,6 +628,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 6. REJECTED request
   const rejectedReq = await BorrowRequest.create({
     resourceId: dslr._id,
+    ownerId: dslr.ownerId,
     borrowerId: rohan._id,
     startDate: addDaysLocal(today, 10),
     dueDate: addDaysLocal(today, 12),
@@ -638,6 +645,7 @@ export async function seedDatabase(dbName = 'sharesphere') {
   // 7. CANCELLED request
   const cancelledReq = await BorrowRequest.create({
     resourceId: airFryer._id,
+    ownerId: airFryer.ownerId,
     borrowerId: arjun._id,
     startDate: addDaysLocal(today, 5),
     dueDate: addDaysLocal(today, 7),

@@ -115,6 +115,7 @@ router.post(
           [
             {
               resourceId: resource._id,
+              ownerId: resource.ownerId,
               borrowerId: req.user._id,
               startDate: data.startDate,
               dueDate: data.dueDate,
@@ -151,11 +152,8 @@ router.get(
   '/',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const ownedResources = await Resource.find({ ownerId: req.user._id }).select('_id').lean();
-    const ownedIds = ownedResources.map((r) => r._id);
-
     const requests = await BorrowRequest.find({
-      $or: [{ borrowerId: req.user._id }, { resourceId: { $in: ownedIds } }],
+      $or: [{ borrowerId: req.user._id }, { ownerId: req.user._id }],
     })
       .sort({ createdAt: -1 })
       .populate({
@@ -163,13 +161,14 @@ router.get(
         select: 'title category pickupLocation maxDays ownerId state estimatedValue',
         populate: { path: 'ownerId', select: 'name community location email' },
       })
+      .populate('ownerId', 'name community location email')
       .populate('borrowerId', 'name community location email')
       .lean();
 
     const formatted = requests.map((r) => {
       const isApprovedLoan = ['APPROVED', 'RETURN_PENDING'].includes(r.status);
       const isSelfBorrower = String(r.borrowerId?._id) === String(req.user._id);
-      const owner = r.resourceId?.ownerId;
+      const owner = r.ownerId || r.resourceId?.ownerId;
 
       return {
         ...r,
@@ -210,6 +209,7 @@ router.get(
         select: 'title category pickupLocation maxDays ownerId state',
         populate: { path: 'ownerId', select: 'name community location email' },
       })
+      .populate('ownerId', 'name community location email')
       .populate('borrowerId', 'name community location email')
       .lean();
 
@@ -217,7 +217,7 @@ router.get(
       throw new AppError(404, 'Borrow request not found.');
     }
 
-    const ownerId = request.resourceId?.ownerId?._id;
+    const ownerId = request.ownerId?._id || request.resourceId?.ownerId?._id;
     const isOwner = ownerId && String(ownerId) === String(req.user._id);
     const isBorrower = String(request.borrowerId?._id) === String(req.user._id);
 
@@ -266,7 +266,7 @@ router.patch(
           throw new AppError(403, 'Only the item owner can approve this request.');
         }
         if (request.status !== 'PENDING') {
-          throw new AppError(400, `Cannot approve a request with status ${request.status}.`);
+          throw new AppError(409, `Cannot approve a request with status ${request.status}.`);
         }
         if (resource.state !== 'ACTIVE') {
           throw new AppError(400, 'Cannot approve requests while the listing is paused.');
@@ -289,15 +289,19 @@ router.patch(
         }
 
         const now = new Date();
-        request.status = 'APPROVED';
-        request.decisionNote = note;
-        request.decidedAt = now;
-        await request.save({ session });
+        const approvedDoc = await BorrowRequest.findOneAndUpdate(
+          { _id: request._id, status: 'PENDING' },
+          { $set: { status: 'APPROVED', decisionNote: note, decidedAt: now } },
+          { new: true, session }
+        );
+        if (!approvedDoc) {
+          throw new AppError(409, 'This request has already been decided.');
+        }
 
         await RequestEvent.create(
           [
             {
-              requestId: request._id,
+              requestId: approvedDoc._id,
               actorId: req.user._id,
               status: 'APPROVED',
               note: note || 'Request approved by owner',
@@ -308,13 +312,13 @@ router.patch(
 
         // Auto-reject overlapping pending requests
         const otherPending = await BorrowRequest.find({
-          _id: { $ne: request._id },
+          _id: { $ne: approvedDoc._id },
           resourceId: resource._id,
           status: 'PENDING',
         }).session(session);
 
         for (const other of otherPending) {
-          if (datesOverlap(other.startDate, other.dueDate, request.startDate, request.dueDate)) {
+          if (datesOverlap(other.startDate, other.dueDate, approvedDoc.startDate, approvedDoc.dueDate)) {
             other.status = 'REJECTED';
             other.decisionNote = 'Automatically declined because overlapping dates were approved for another borrower.';
             other.decidedAt = now;
@@ -334,7 +338,7 @@ router.patch(
           }
         }
 
-        updatedRequest = request;
+        updatedRequest = approvedDoc;
       });
     } finally {
       await session.endSession();
@@ -349,33 +353,54 @@ router.patch(
   requireAuth,
   asyncHandler(async (req, res) => {
     const { note } = noteSchema.parse(req.body || {});
-    const request = await BorrowRequest.findById(req.params.id);
-    if (!request) {
-      throw new AppError(404, 'Borrow request not found.');
+    const session = await mongoose.startSession();
+    let updatedRequest;
+
+    try {
+      await session.withTransaction(async () => {
+        const request = await BorrowRequest.findById(req.params.id).session(session);
+        if (!request) {
+          throw new AppError(404, 'Borrow request not found.');
+        }
+
+        const resource = await Resource.findById(request.resourceId).session(session);
+        if (!resource || String(resource.ownerId) !== String(req.user._id)) {
+          throw new AppError(403, 'Only the item owner can reject this request.');
+        }
+
+        if (request.status !== 'PENDING') {
+          throw new AppError(409, `Cannot reject a request with status ${request.status}.`);
+        }
+
+        const now = new Date();
+        const rejectedDoc = await BorrowRequest.findOneAndUpdate(
+          { _id: request._id, status: 'PENDING' },
+          { $set: { status: 'REJECTED', decisionNote: note, decidedAt: now } },
+          { new: true, session }
+        );
+        if (!rejectedDoc) {
+          throw new AppError(409, 'This request has already been decided.');
+        }
+
+        await RequestEvent.create(
+          [
+            {
+              requestId: rejectedDoc._id,
+              actorId: req.user._id,
+              status: 'REJECTED',
+              note: note || 'Request declined by owner',
+            },
+          ],
+          { session }
+        );
+
+        updatedRequest = rejectedDoc;
+      });
+    } finally {
+      await session.endSession();
     }
 
-    const resource = await Resource.findById(request.resourceId);
-    if (!resource || String(resource.ownerId) !== String(req.user._id)) {
-      throw new AppError(403, 'Only the item owner can reject this request.');
-    }
-
-    if (request.status !== 'PENDING') {
-      throw new AppError(400, `Cannot reject a request with status ${request.status}.`);
-    }
-
-    request.status = 'REJECTED';
-    request.decisionNote = note;
-    request.decidedAt = new Date();
-    await request.save();
-
-    await RequestEvent.create({
-      requestId: request._id,
-      actorId: req.user._id,
-      status: 'REJECTED',
-      note: note || 'Request declined by owner',
-    });
-
-    res.json({ request });
+    res.json({ request: updatedRequest });
   })
 );
 

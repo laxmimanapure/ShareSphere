@@ -60,8 +60,25 @@ export function DashboardPage() {
   };
 
   useEffect(() => {
+    if (!user?._id) {
+      setData(null);
+      setMyListings([]);
+      return;
+    }
+    setData(null);
+    setMyListings([]);
     loadAll();
-  }, []);
+  }, [user?._id]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (user?._id) {
+        loadAll();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [user?._id]);
 
   const runAction = async (requestId, action, successMsg) => {
     setBusyId(requestId);
@@ -154,17 +171,22 @@ export function DashboardPage() {
     const showTimeline = Boolean(expandedTimeline[reqItem._id]);
 
     // Valid actions strictly per Business Rule 7 & 8
-    const canApproveReject = role === 'lending' && reqItem.status === 'PENDING';
+    const isActualOwner = String(reqItem.owner?._id || '') === String(user?._id || '');
+    const isActualBorrower = String(reqItem.borrower?._id || '') === String(user?._id || '');
+    const canApproveReject = role === 'lending' && isActualOwner && reqItem.status === 'PENDING';
     const canConfirmReturn =
       role === 'lending' &&
+      isActualOwner &&
       (reqItem.status === 'RETURN_PENDING' ||
         (reqItem.status === 'APPROVED' && today >= reqItem.startDate));
     const canCancel =
       role === 'borrowing' &&
+      isActualBorrower &&
       (reqItem.status === 'PENDING' ||
         (reqItem.status === 'APPROVED' && today < reqItem.startDate));
     const canMarkReturned =
       role === 'borrowing' &&
+      isActualBorrower &&
       reqItem.status === 'APPROVED' &&
       today >= reqItem.startDate;
     const canRate = reqItem.status === 'RETURNED' && !reqItem.myRating;
@@ -414,7 +436,9 @@ export function DashboardPage() {
               >
                 <span className="text-sm font-medium text-[#161B18]">{item.label}</span>
                 <div className="flex items-center gap-2 shrink-0">
-                  {item.type === 'APPROVE_REQUEST' && (
+                  {item.type === 'APPROVE_REQUEST' &&
+                    String(item.request.owner?._id || '') === String(user?._id || '') &&
+                    item.request.status === 'PENDING' && (
                     <>
                       <button
                         type="button"
@@ -432,7 +456,8 @@ export function DashboardPage() {
                       </button>
                     </>
                   )}
-                  {item.type === 'CONFIRM_RETURN' && (
+                  {item.type === 'CONFIRM_RETURN' &&
+                    String(item.request.owner?._id || '') === String(user?._id || '') && (
                     <button
                       type="button"
                       onClick={() => runAction(item.request._id, 'confirm-return', 'Return confirmed!')}
@@ -441,7 +466,8 @@ export function DashboardPage() {
                       Confirm return
                     </button>
                   )}
-                  {item.type === 'OVERDUE_RETURN' && (
+                  {item.type === 'OVERDUE_RETURN' &&
+                    String(item.request.borrower?._id || '') === String(user?._id || '') && (
                     <button
                       type="button"
                       onClick={() => runAction(item.request._id, 'mark-returned', 'Marked as returned!')}

@@ -31,7 +31,22 @@ export function AuthProvider({ children }) {
     refreshUser();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const handleStorage = (e) => {
+      if (e.key === 'sharesphere_token') {
+        if (!e.newValue) {
+          setUser(null);
+        } else {
+          refreshUser();
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [refreshUser]);
+
   const login = async (email, password) => {
+    setUser(null);
     const data = await apiRequest('/auth/login', {
       method: 'POST',
       body: { email, password },
@@ -42,6 +57,7 @@ export function AuthProvider({ children }) {
   };
 
   const register = async (payload) => {
+    setUser(null);
     const data = await apiRequest('/auth/register', {
       method: 'POST',
       body: payload,
